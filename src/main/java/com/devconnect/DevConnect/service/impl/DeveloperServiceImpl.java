@@ -1,80 +1,147 @@
 package com.devconnect.DevConnect.service.impl;
 
 import com.devconnect.DevConnect.dto.developer.CreateDeveloperRequest;
+import com.devconnect.DevConnect.dto.developer.DeveloperResponse;
+import com.devconnect.DevConnect.dto.developer.PatchDeveloperRequest;
+import com.devconnect.DevConnect.dto.developer.UpdateDeveloperRequest;
+import com.devconnect.DevConnect.mapper.DeveloperMapper;
 import com.devconnect.DevConnect.model.Developer;
+import com.devconnect.DevConnect.model.Skill;
 import com.devconnect.DevConnect.repository.DeveloperRepository;
 import com.devconnect.DevConnect.service.DeveloperService;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
-import javax.swing.text.html.Option;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class DeveloperServiceImpl implements DeveloperService {
 
     private final DeveloperRepository developerRepository;
+    private final DeveloperMapper developerMapper;
+    private final SkillResolver skillResolver;
 
-    public DeveloperServiceImpl(DeveloperRepository developerRepository) {
+    public DeveloperServiceImpl(DeveloperRepository developerRepository,
+                                DeveloperMapper developerMapper,
+                                SkillResolver skillResolver) {
         this.developerRepository = developerRepository;
+        this.developerMapper = developerMapper;
+        this.skillResolver = skillResolver;
     }
 
     @Override
-    public List<Developer> getAllDevelopers() {
-        return developerRepository.findAll();
+    @Transactional(readOnly = true)
+    public List<DeveloperResponse> getAllDevelopers() {
+        return developerRepository.findAll().stream()
+                .map(developerMapper::toResponse)
+                .toList();
     }
 
     @Override
-    public Optional<Developer> getDeveloperById(Long id) {
-        return developerRepository.findById(id);
+    @Transactional(readOnly = true)
+    public Optional<DeveloperResponse> getDeveloperById(Long id) {
+        return developerRepository.findById(id)
+                .map(developerMapper::toResponse);
     }
 
     @Override
-    public List<Developer> getDeveloperBySkill(String skill) {
-        return developerRepository.getDeveloperBySkill(skill);
+    @Transactional(readOnly = true)
+    public List<DeveloperResponse> getDeveloperBySkill(String skill) {
+        if (skill == null || skill.isBlank()) {
+            return List.of();
+        }
+        return developerRepository.getDeveloperBySkill(skill.trim()).stream()
+                .map(developerMapper::toResponse)
+                .toList();
     }
 
     @Override
-    public Developer createDeveloper(CreateDeveloperRequest createDeveloperRequest) {
-
-        if(developerRepository.findByEmail(developer.getEmail()).isPresent() ||
-        developerRepository.findByPhoneNumber(developer.getPhoneNumber()).isPresent()) {
-            return null;
+    @Transactional
+    public DeveloperResponse createDeveloper(CreateDeveloperRequest request) {
+        if (isBlank(request.getName()) || isBlank(request.getEmail())
+                || isBlank(request.getPhoneNumber()) || isBlank(request.getBio())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "name, email, phoneNumber, and bio are required");
         }
 
-        return developerRepository.save(developer);
+        if (developerRepository.findByEmail(request.getEmail()).isPresent()
+                || developerRepository.findByPhoneNumber(request.getPhoneNumber()).isPresent()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Developer with this email or phoneNumber already exists");
+        }
+
+        List<Skill> skills = skillResolver.resolveSkills(request.getSkills());
+        Developer developer = developerMapper.toEntity(request, skills);
+        Developer saved = developerRepository.save(developer);
+        return developerMapper.toResponse(saved);
     }
 
     @Override
-    public Developer replaceDeveloper(Long id, Developer developer) {
-        if(!developerStore.containsKey(id)) {
-            return null;
+    @Transactional
+    public Optional<DeveloperResponse> replaceDeveloper(Long id, UpdateDeveloperRequest request) {
+        Optional<Developer> existingOpt = developerRepository.findById(id);
+        if (existingOpt.isEmpty()) {
+            return Optional.empty();
         }
-        developerStore.remove(id);
-        developerStore.put(id, developer);
 
-        return developer;
+        if (isBlank(request.getName()) || isBlank(request.getEmail())
+                || isBlank(request.getPhoneNumber()) || isBlank(request.getBio())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "name, email, phoneNumber, and bio are required for full update");
+        }
+
+        checkDuplicateEmailOrPhone(id, request.getEmail(), request.getPhoneNumber());
+
+        Developer existing = existingOpt.get();
+        List<Skill> skills = skillResolver.resolveSkills(request.getSkills());
+        developerMapper.applyFullUpdate(existing, request, skills);
+        Developer saved = developerRepository.save(existing);
+        return Optional.of(developerMapper.toResponse(saved));
     }
 
     @Override
-    public Developer updateDeveloper(Long id, Map<String, Object> updates) {
-        if(!developerStore.containsKey(id)) {
-            return new Developer();
+    @Transactional
+    public Optional<DeveloperResponse> updateDeveloper(Long id, PatchDeveloperRequest request) {
+        Optional<Developer> existingOpt = developerRepository.findById(id);
+        if (existingOpt.isEmpty()) {
+            return Optional.empty();
         }
 
+        checkDuplicateEmailOrPhone(id, request.getEmail(), request.getPhoneNumber());
 
+        Developer existing = existingOpt.get();
+        List<Skill> skills = request.getSkills() == null
+                ? null
+                : skillResolver.resolveSkills(request.getSkills());
+        developerMapper.applyPartialUpdate(existing, request, skills);
+        Developer saved = developerRepository.save(existing);
+        return Optional.of(developerMapper.toResponse(saved));
     }
 
-    public Developer updateDeveloperName(Long id, String name) {
-
+    private void checkDuplicateEmailOrPhone(Long currentId, String email, String phoneNumber) {
+        if (email != null) {
+            developerRepository.findByEmail(email)
+                    .filter(other -> !other.getId().equals(currentId))
+                    .ifPresent(other -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already in use");
+                    });
+        }
+        if (phoneNumber != null) {
+            developerRepository.findByPhoneNumber(phoneNumber)
+                    .filter(other -> !other.getId().equals(currentId))
+                    .ifPresent(other -> {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Phone number is already in use");
+                    });
+        }
     }
 
-    public Developer updateDeveloperEmail(Long id, String email) {
-
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
-
 }

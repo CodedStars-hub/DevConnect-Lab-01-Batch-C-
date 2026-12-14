@@ -47,7 +47,7 @@ public interface DeveloperRepository extends JpaRepository<Developer,Long> {
     Optional<Developer> findByPhoneNumber(String phoneNumber);
 
 
-    @Query("SELECT DISTINCT d FROM Developer d JOIN d.skills s WHERE LOWER(s) = LOWER(:skill)")
+    @Query("SELECT DISTINCT d FROM Developer d JOIN d.skills s WHERE LOWER(s.name) = LOWER(:skill)")
     List<Developer> getDeveloperBySkill(@Param("skill") String skill);
 
 

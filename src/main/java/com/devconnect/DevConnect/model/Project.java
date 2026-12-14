@@ -34,7 +34,8 @@ public class Project {
     @OneToMany(
             mappedBy = "project",
             fetch = FetchType.LAZY,
-            cascade = CascadeType.ALL
+            cascade = CascadeType.ALL,
+            orphanRemoval = true
     )
     private List<ProjectMember> members = new ArrayList<>();
 
@@ -47,15 +48,15 @@ public class Project {
     private List<Skill> techStack = new ArrayList<>();
 
 
-    @Column(name = "created_at")
+    @Column(name = "created_at", updatable = false)
     private LocalDateTime projectCreatedAt;
 
     @Column(name = "github_url")
     private String gitHubUrl;
 
     @ElementCollection(fetch = FetchType.LAZY)
-    @CollectionTable(name = "project_members")
-    private List<Long> memberIds;
+    @CollectionTable(name = "project_member_ids")
+    private List<Long> memberIds = new ArrayList<>();
 
     @PrePersist
     protected void onCreate() {
